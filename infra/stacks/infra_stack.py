@@ -145,8 +145,8 @@ class InfraStack(Stack):
             "DetectionMode",
             type="String",
             default="auto",
-            allowed_values=["auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_v2"],
-            description="Violation detection mode (auto, llm_score, decisions, luna, bedrock, bedrock_v2; auto resolves to bedrock if LlmProvider is bedrock, llm_score if OPENAI_MODEL is gpt-4o-mini, otherwise decisions).",
+            allowed_values=["auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_v2", "bedrock_guarded"],
+            description="Violation detection mode (auto, llm_score, decisions, luna, bedrock, bedrock_v2, bedrock_guarded; auto resolves to bedrock if LlmProvider is bedrock, llm_score if OPENAI_MODEL is gpt-4o-mini, otherwise decisions).",
         )
 
         llm_provider = CfnParameter(
