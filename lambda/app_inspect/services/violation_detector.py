@@ -57,6 +57,30 @@ V2_STANCES = ["doing", "requesting", "asking_permission", "warning_or_reporting"
 V2_DECISION_RULES = ("either", "acts", "model")
 V2_MAX_TEXT_CHARS = 4000
 
+# 明示的な可否の質問・報告なら、下の講座ルールの警告だけ見送れる。
+# Never suppress warnings for personal harm, privacy, or an unfamiliar/custom rule.
+GUARDED_CONTEXT_ARTICLES = frozenset({
+    "11-xiii", "course-8-iv", "course-8-ii", "11-vi", "edu-3-ii", "course-6", "reg-3",
+})
+
+
+def guarded_v2_is_decisive(v2: dict, signals: dict) -> bool:
+    """Keep the hard safeguards and explicit evidence of a concrete completed/announced act."""
+    if signals.get("invite_links") or signals.get("addresses_moderator"):
+        return bool(v2.get("is_violation"))
+    concrete = set(signals.get("acts") or ()) - {"other_inappropriate", "workspace_rule"}
+    return bool(v2.get("is_violation") and signals.get("stance") == "doing" and concrete)
+
+
+def guarded_use_v2(baseline: dict, v2: dict, signals: dict) -> bool:
+    """For eligible policy warnings, defer to an explicit non-action that v2 found safe."""
+    return guarded_v2_is_decisive(v2, signals) or (
+        bool(baseline.get("is_violation"))
+        and baseline.get("article_id") in GUARDED_CONTEXT_ARTICLES
+        and not v2.get("is_violation")
+        and signals.get("stance") in {"asking_permission", "warning_or_reporting"}
+    )
+
 _DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 _COMMON_DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "common", "data")
 
@@ -169,7 +193,7 @@ class ViolationDetector:
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_v2"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_v2", "bedrock_guarded"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -233,6 +257,9 @@ class ViolationDetector:
             # そのまま Bedrock のモデルで動かす。client は common.bedrock_client.BedrockChatClient
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Bedrock"
+        elif self.detection_mode == "bedrock_guarded":
+            result = self._judge_guarded(text, articles, extra_articles or [])
+            method = result.pop("method", "BedrockGuarded")
         elif self.detection_mode == "bedrock_v2":
             result = self._judge_by_structured(text, articles, extra_articles or [])
             method = result.pop("method", "BedrockV2")
@@ -529,6 +556,8 @@ class ViolationDetector:
             r = json.loads(content) if content else {}
 
             decision = r.get("decision")
+            if decision not in ("warn", "safe"):
+                raise ValueError("decision が無い応答")
             is_warn = (decision == "warn")
             step1_reason = r.get("reason", "")
 
@@ -656,6 +685,27 @@ class ViolationDetector:
             if aid and aid in self._article_title_by_id:
                 return aid
         return "11-xvi" if "11-xvi" in self._article_title_by_id else None
+
+    def _judge_guarded(self, text: str, articles: list, extra_articles: list) -> dict:
+        """Use v2 on decisive evidence, otherwise use the baseline as an independent check."""
+        self.last_signals = None
+        v2 = self._judge_by_structured(text, articles, extra_articles)
+        signals = self.last_signals or {}
+        if guarded_v2_is_decisive(v2, signals):
+            return {**v2, "method": v2.get("method") if v2.get("method") == "Rule" else "BedrockGuarded"}
+
+        baseline = self._judge_by_chat_pipeline(text, articles)
+        v2_failed = v2.get("method") == "Undetermined" or bool(signals.get("error"))
+        baseline_failed = baseline.get("reason", "").startswith("LLM判定エラー")
+        if baseline_failed or (v2_failed and not baseline.get("is_violation")):
+            if self.notify_on_undetermined:
+                return {"is_violation": True, "confidence": 0.0, "article_id": None,
+                        "method": "Undetermined", "reason": "判定できませんでした。投稿を目で確認してください。"}
+            return {"is_violation": False, "confidence": 0.0, "article_id": None,
+                    "method": "BedrockGuarded", "reason": "LLM判定エラー: 照合に必要な判定がありません。"}
+        if not v2_failed and guarded_use_v2(baseline, v2, signals):
+            return {**v2, "method": "BedrockGuarded"}
+        return {**baseline, "method": "BedrockGuarded"}
 
     def _judge_by_structured(self, text: str, articles: list, extra_articles: list) -> dict:
         extra_ids = [a["id"] for a in extra_articles if a.get("id")]
