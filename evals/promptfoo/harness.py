@@ -36,9 +36,10 @@ from common.bedrock_client import BedrockChatClient  # noqa: E402
 # Bedrock の既定のモデル。東京リージョンでは APAC のクロスリージョン推論プロファイルを使う
 # （環境に合わせて promptfooconfig.yml の config.model か、環境変数 BEDROCK_MODEL_ID で替える）
 BEDROCK_DEFAULT_MODEL = os.environ.get("BEDROCK_MODEL_ID", "apac.amazon.nova-lite-v1:0")
-BEDROCK_MODES = {"bedrock", "bedrock_v2"}
+BEDROCK_MODES = {"bedrock", "bedrock_v2", "bedrock_guarded"}
 MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini",
-          "bedrock": BEDROCK_DEFAULT_MODEL, "bedrock_v2": BEDROCK_DEFAULT_MODEL}
+          "bedrock": BEDROCK_DEFAULT_MODEL, "bedrock_v2": BEDROCK_DEFAULT_MODEL,
+          "bedrock_guarded": BEDROCK_DEFAULT_MODEL}
 ERROR_PREFIX = "LLM判定エラー"
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 RETRY_WAIT_SEC = 3.0

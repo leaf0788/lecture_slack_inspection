@@ -4,7 +4,7 @@ promptfooconfig.yml の providers の config:
   mode: decisions（新方式。既定）／luna（予備経路だけ）／llm_score（旧方式）
   model: 判定のモデル（省略時は mode ごとの既定。decisions・luna は gpt-6-luna、llm_score は gpt-4o-mini）
   prompts_from_head: true なら、プロンプトを git の HEAD の版から読む（既定は false＝作業ツリーの版）
-  （bedrock・bedrock_v2 のみ）region・fallback_model・prompt_cache
+  （Bedrock各方式のみ）region・fallback_model・prompt_cache
   （bedrock_v2 のみ）decision_rule: either（既定）／acts／model（警告の決め方の比較。アブレーション）
 
 prompt には投稿の本文（{{text}}）が入る。output は JSON の dict（is_violation・article_id・error など。harness.detect）

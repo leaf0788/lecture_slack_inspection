@@ -16,9 +16,14 @@
 #   test の JH 除外の集計、report/（比較表と図）。投稿の本文を含むので commit しない（output/ は .gitignore 済み）
 set -euo pipefail
 
-cd "$(dirname "$0")"
 DATASET="${1:?配布の eval_posts.jsonl（または .csv）のパスを指定してください}"
+if [[ ! -f "$DATASET" ]]; then
+  echo "データセットが見つかりません: $DATASET" >&2
+  exit 2
+fi
+DATASET="$(cd "$(dirname "$DATASET")" && pwd)/$(basename "$DATASET")"
 shift
+cd "$(dirname "$0")"
 REPEAT=1
 PROVIDERS='.*'
 OUT="output/run_$(date +%Y%m%d_%H%M%S)"
@@ -74,15 +79,19 @@ for p in $LABELS; do
   for s in dev test holdout all; do
     "$PY" summarize.py "$OUT/results.json" --provider "$p" --split "$s" --json "$OUT/${p}_${s}.json" > "$OUT/${p}_${s}.md"
   done
+  # 運営の OpenAI 参照値は公式 354 件のみ。追加 holdout を含む値とは比較しない。
+  "$PY" summarize.py "$OUT/results.json" --provider "$p" --source provided \
+    --json "$OUT/${p}_provided.json" > "$OUT/${p}_provided.md"
   "$PY" summarize.py "$OUT/results.json" --provider "$p" --split test --exclude-prefix JH \
     --json "$OUT/${p}_test_noJH.json" > "$OUT/${p}_test_noJH.md"
   echo "== $p（全体）"; grep -E "^\| 全体" "$OUT/${p}_all.md" || true
 done
 
 # 5. 説明資料の表と図（全体・test・holdout）
-for s in all test holdout; do
+for s in provided all test holdout; do
   args=()
   for p in $LABELS; do args+=(--label "$p" "$OUT/${p}_${s}.json"); done
-  "$PY" report.py --openai-reference "${args[@]}" --out "$OUT/report_$s" > /dev/null
+  if [[ "$s" == "provided" ]]; then args+=(--openai-reference); fi
+  "$PY" report.py "${args[@]}" --out "$OUT/report_$s" > /dev/null
 done
 echo "== 完了: $OUT（比較表は report_*/compare.md、図は report_*/*.png）"
