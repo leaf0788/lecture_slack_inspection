@@ -19,7 +19,7 @@
 
 ## ② 判定方式の変更点
 
-`DETECTION_MODE` に 2 つの方式を追加しました（既存の方式・テストはそのまま）。
+`DETECTION_MODE` に Bedrock の現行方式、1回判定版、照合版を用意しました。既定値は従来どおりです。
 
 | 方式 | 内容 | LLM の呼び出し |
 |---|---|---|
@@ -33,7 +33,7 @@
 条文 = acts のうち最も具体的な行為 → V2_ACT_TO_ARTICLE の表（ワークスペース独自のルールはそのルールの ID）
 ```
 
-本番での切り替え（CDK のパラメータ）: `LlmProvider=bedrock`、`DetectionMode=bedrock_v2`、`BedrockModelId`（既定 `apac.amazon.nova-lite-v1:0`）、`BedrockFallbackModelId`（既定 `apac.amazon.nova-micro-v1:0`）。`LlmProvider=openai`（既定）なら今までどおり。
+切り替えを検証する場合（CDK）: `LlmProvider=bedrock`、`DetectionMode=bedrock_guarded`、`BedrockModelId`（既定 `apac.amazon.nova-lite-v1:0`）、`BedrockFallbackModelId`（既定 `apac.amazon.nova-micro-v1:0`）。`LlmProvider=openai`（既定）なら今までどおり。
 
 ## ③ 評価の実行手順
 
@@ -41,7 +41,7 @@
 # 準備（evals/README.md の「準備」と同じ。OpenAI のキーは不要）
 cd evals && npm install && cd ..
 python -m venv evals/.venv && evals/.venv/bin/pip install -r lambda/requirements.txt pyyaml matplotlib
-export AWS_PROFILE=<講座の AWS 環境のプロファイル>   # Bedrock を呼べる認証情報
+export AWS_PROFILE="your-course-profile"   # Bedrock を呼べる認証情報
 
 # テストケース（提供のデータ 354 件＋追加のデータ 60 件）
 cd evals/promptfoo
@@ -56,9 +56,12 @@ for p in bedrock-baseline bedrock-v2; do for s in dev test holdout all; do
   ../.venv/bin/python summarize.py output/bedrock.json --provider $p --split $s --json output/${p}_${s}.json > output/${p}_${s}.md
 done; done
 
-# 説明資料の表と図
-../.venv/bin/python report.py --openai-reference --label ベースライン output/bedrock-baseline_all.json \
-  --label 改善版 output/bedrock-v2_all.json --out output/report
+# 説明資料の表と図：運営のOpenAI版参照値は公式データ354件とのみ比較する
+for p in bedrock-baseline bedrock-v2; do
+  ../.venv/bin/python summarize.py output/bedrock.json --provider "$p" --source provided --json "output/${p}_provided.json"
+done
+../.venv/bin/python report.py --openai-reference --label ベースライン output/bedrock-baseline_provided.json \
+  --label 改善版 output/bedrock-v2_provided.json --out output/report_provided
 ```
 
 まとめて実行するスクリプト（事前の確認 → 評価 → 方式×分割の集計・test の JH 除外の集計 → 表と図）:
@@ -68,7 +71,7 @@ cd evals/promptfoo
 ./run_bedrock_eval.sh <配布のデータ>/eval_posts.jsonl --repeat 3     # 結果は output/run_<日時>/
 ```
 
-テスト: `pytest tests/`（Bedrock はモックで、AWS なしで通る。CI と同じ）。リポジトリの直下で引数なしの `pytest` を実行すると、
+今回の変更に対する単体テスト: `pytest tests/unit/test_violation_detector_v2.py`（モック、40件合格）。既存のテスト一式は `pytest tests/`。リポジトリの直下で引数なしの `pytest` を実行すると、
 元から古くなっている `infra/tests/`（aws-cdk が必要で、上流の ef070f5 の時点で 3 件失敗する）も集めてしまうので、`tests/` を指定する。
 AWS なしで評価の仕組みだけ確かめるときは `BEDROCK_STUB=1`（`BEDROCK_STUB=1 ./run_bedrock_eval.sh ...` も可）。
 
@@ -90,13 +93,16 @@ AWS なしで評価の仕組みだけ確かめるときは `BEDROCK_STUB=1`（`B
 
 ## 結果（測定値）
 
-> 講座の AWS 環境で ③ を実行して得た値を記入する。数値は `output/report/compare.md` からそのまま転記する
+発注書のOpenAI参照値と、講座用AWSのAmazon Nova Liteを直接呼び出した結果です。公式354件、各方式1回。費用は記録したトークン数からの推計。講座指定のPromptfooでの実行は未確認です。
 
-| 方式 | 取りこぼし | 誤検知 | 再現率 | 適合率 | 言語による再現率の差 | 1 投稿あたりの費用 |
-|---|---|---|---|---|---|---|
-| OpenAI 版（発注書の値） | 9 | 48 | 0.941 | 0.750 | — | 0.000475 ドル |
-| Bedrock ベースライン | （測定後に記入） | | | | | |
-| 改善版（bedrock_v2） | （測定後に記入） | | | | | |
+| 方式 | 取りこぼし | 誤検知 | 再現率 | 適合率 | 6言語の再現率差 | 1投稿あたりの費用 |
+|---|---:|---:|---:|---:|---:|---:|
+| OpenAI版（発注書の値） | 9 | 48 | 94.1% | 75.0% | — | $0.000475 |
+| Bedrock 現行方式 | 13 | 18 | 91.5% | 88.6% | 20pt | $0.000251 |
+| 1回判定版（bedrock_v2） | 9 | 38 | 94.1% | 79.1% | 8pt | $0.000069 |
+| 照合版（bedrock_guarded） | 6 | 9 | 96.1% | 94.2% | 16pt | $0.000280 |
+
+採用候補は照合版。評価用177件でも、現行方式に比べ見逃し8→2件、誤検知10→5件。公式の架空投稿と生ログはリポジトリに含めていません。
 
 コードだけで確かめた値: 招待リンクの検出（`signals.py`）は、提供のデータ 354 件で **20 件を検出し、すべて警告すべき投稿（誤検知 0）**。追加のデータ 60 件では検出 0（誤検知 0）。
 
@@ -253,3 +259,9 @@ AWSインフラ（CDK）。
 ### ログ確認
 - `lambda/common/observability.py`で構造化ログ
 - CloudWatch Logsで参照
+### 誤検知を抑える照合版（試験用、既定値は変更なし）
+
+`DetectionMode=bedrock_guarded` は、具体的な行為を改善版で検知し、曖昧な場合だけ現行版の判定と照合します。許可を尋ねただけの投稿や注意・報告を、一部の講座ルールに限って警告から外します。
+
+- 記録済みのAWS応答を再利用する場合は、`evals/promptfoo` で `python replay_guarded.py output/official-aws-only/results.json output/guarded-replay.json`。追加の通信はありません。元の結果は現行版・改善版で1投稿につき各1応答が必要です。
+- 新しい照合版を直接測るための任意の設定は `evals/promptfoo/promptfooconfig.guarded.yml`（公式354件のみ）。照合版の再判定と、新規AWS実測は別です。
