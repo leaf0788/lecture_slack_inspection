@@ -174,3 +174,36 @@ def test_non_invite_texts_are_not_detected(text):
 
 def test_normalize_handles_fullwidth_and_zero_width():
     assert normalize("ｃｈａｔ.​whatsapp.com") == "chat.whatsapp.com"
+
+
+@pytest.mark.parametrize("payload,base_warn,base_article,warn,baseline_called", [
+    (_out("warn", ["material_publish"], "doing"), False, None, True, False),
+    (_out("safe", [], "neutral", True), False, None, True, False),
+    (_out("safe", [], "asking_permission"), True, "reg-3", False, True),
+    (_out("safe", [], "warning_or_reporting"), True, "community-4", True, True),
+    (_out("safe", [], "asking_permission"), True, "custom-ws", True, True),
+    (_out("warn", ["account_sharing"], "asking_permission"), False, None, False, True),
+    (_out("warn", ["external_group"], "requesting"), True, "11-xiii", True, True),
+    (_out("warn", ["other_inappropriate"], "doing"), False, None, False, True),
+])
+def test_guarded_uses_baseline_for_ambiguous_cases(
+    payload, base_warn, base_article, warn, baseline_called, monkeypatch,
+):
+    det = ViolationDetector(_llm(payload), "m", detection_mode="bedrock_guarded")
+    baseline = MagicMock(return_value={
+        "is_violation": base_warn, "article_id": base_article, "confidence": 0.8, "reason": "baseline",
+    })
+    monkeypatch.setattr(det, "_judge_by_chat_pipeline", baseline)
+    result = det.detect("moderation fixture")
+    assert result.is_violation is warn
+    assert baseline.called is baseline_called
+
+
+def test_guarded_does_not_treat_missing_check_as_safe(monkeypatch):
+    det = ViolationDetector(_llm(_out()), "m", detection_mode="bedrock_guarded")
+    monkeypatch.setattr(det, "_judge_by_chat_pipeline", lambda *_: {
+        "is_violation": False, "reason": "LLM判定エラー: timeout",
+    })
+    result = det.detect("moderation fixture")
+    assert result.method == "Undetermined"
+    assert result.is_violation
